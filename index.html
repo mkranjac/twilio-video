@@ -2,314 +2,379 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Video conference</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>1:1 Video Call</title>
+
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="//sdk.twilio.com/js/video/releases/2.27.0/twilio-video.min.js"></script>
 
-    <!-- Twilio Video SDK (v2.x) -->
-    <script src="//sdk.twilio.com/js/video/releases/2.33.0/twilio-video.min.js"></script>
     <style>
-        .video-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 1rem;
+        body, html { height: 100%; overflow: hidden; background-color: #000; }
+
+        /* Main Stage (Background - Remote Video) */
+        #main-stage {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #000; /* Black bars for letterboxing */
         }
 
-        video {
+        #main-stage video {
             width: 100%;
             height: 100%;
+            /* 'contain' ensures we see the FULL remote video without zooming/cropping */
+            object-fit: contain;
+        }
+
+        /* Local Video Container (PIP) */
+        #local-pip {
+            position: absolute;
+            z-index: 20;
+
+            /* Fixed PIP Position & Size */
+            bottom: 24px;
+            right: 24px;
+            width: 280px;
+            /* Matched to HD (16:9) to prevent black bars in PIP */
+            aspect-ratio: 16 / 9;
+
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 10px 10px -5px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            background: #1f2937;
+
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* State: Full Screen Local (When alone) */
+        #local-pip.is-full-screen {
+            top: 0 !important;
+            left: 0 !important;
+            bottom: 0 !important;
+            right: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            aspect-ratio: unset !important;
+
+            border: none;
+            border-radius: 0;
+            box-shadow: none;
+            transform: none;
+        }
+
+        /* Local Video Styling */
+        #local-pip video {
+            width: 100%;
+            height: 100%;
+            /* Ensure local video fills the PIP/Screen nicely */
             object-fit: cover;
-            border-radius: 0.5rem;
-            transform: scaleX(-1);
+            transform: scaleX(-1); /* Mirror effect */
         }
 
-        .remote-video video {
-            transform: scaleX(1);
-        }
-
-        .local-video video {
-            transform: scaleX(-1);
+        /* Placeholder when Camera is Off */
+        .cam-off-placeholder {
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            width: 100%; height: 100%;
+            background-color: #111827; color: #6B7280;
         }
     </style>
 </head>
-<body class="bg-gray-900 text-white min-h-screen flex flex-col font-sans">
+<body>
 
-<header class="p-4 bg-gray-800 shadow-lg flex justify-between items-center z-10">
-    <div class="flex items-center gap-3">
-        <i class="fas fa-video text-red-500 text-2xl"></i>
-        <h1 class="text-xl font-bold tracking-wide">Video Room</h1>
-    </div>
-    <div class="text-sm text-gray-400">
-        Room: <span id="room-name-display" class="text-white font-mono">...</span> <br>
-        Status: <span id="status-text" class="text-yellow-400 font-semibold">Initializing...</span>
-    </div>
-</header>
+<!-- 1. Remote Video Layer (Main Stage) -->
+<div id="main-stage" class="hidden">
+    <!-- Remote video injected here -->
+</div>
 
-<main class="flex-grow p-4 overflow-y-auto">
-    <div class="max-w-7xl mx-auto h-full flex flex-col gap-6">
-
-        <!-- Local Preview -->
-        <div id="local-container-wrapper" class="relative group w-full max-w-lg mx-auto bg-gray-800 rounded-xl overflow-hidden shadow-2xl border-2 border-gray-700">
-            <div class="absolute top-2 left-2 z-10 bg-black/50 px-2 py-1 rounded text-xs">You (Preview)</div>
-            <div id="local-media" class="local-video aspect-video bg-black flex items-center justify-center">
-                <p class="text-gray-500 text-sm" id="local-placeholder">Requesting camera access...</p>
-            </div>
-
-            <div class="absolute bottom-2 right-2 flex gap-2">
-                <div id="mic-status-icon" class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center text-xs">
-                    <i class="fas fa-microphone"></i>
-                </div>
-                <div id="cam-status-icon" class="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center text-xs">
-                    <i class="fas fa-video"></i>
-                </div>
-            </div>
-        </div>
-
-        <hr class="border-gray-700">
-
-        <!-- Remote Grid -->
-        <div class="flex-grow">
-            <h2 class="text-lg font-semibold mb-3 text-gray-300">Remote Participants</h2>
-            <div id="remote-media-div" class="video-grid">
-                <!-- Remote videos injected here -->
-            </div>
+<!-- 2. Local Video Layer (PIP) -->
+<div id="local-pip" class="is-full-screen">
+    <div id="local-media-container" class="w-full h-full relative bg-gray-900">
+        <!-- Video injected here -->
+        <div id="local-cam-off" class="cam-off-placeholder hidden">
+            <i class="fas fa-video-slash text-4xl mb-2"></i>
+            <span class="text-sm font-medium">Camera Off</span>
         </div>
     </div>
-</main>
+</div>
 
-<!-- Footer Controls -->
-<footer class="bg-gray-800 p-6 shadow-up z-20">
-    <div class="max-w-2xl mx-auto flex justify-center items-center gap-6">
-        <button id="btn-toggle-mic" class="w-14 h-14 rounded-full bg-gray-700 hover:bg-gray-600 transition flex items-center justify-center text-white text-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
-            <i class="fas fa-microphone"></i>
-        </button>
-
-        <button id="btn-toggle-camera" class="w-14 h-14 rounded-full bg-gray-700 hover:bg-gray-600 transition flex items-center justify-center text-white text-xl focus:outline-none focus:ring-2 focus:ring-blue-500">
-            <i class="fas fa-video"></i>
-        </button>
-
-        <button id="btn-join-leave" class="px-8 h-14 rounded-full bg-green-600 hover:bg-green-500 font-bold text-lg transition shadow-lg focus:outline-none focus:ring-2 focus:ring-green-400 flex items-center gap-2">
-            <i class="fas fa-sign-in-alt"></i> <span>Join Room</span>
-        </button>
+<!-- 3. Status Overlay -->
+<div class="absolute top-6 left-6 z-30 pointer-events-none">
+    <div class="bg-black/40 backdrop-blur-md px-4 py-2 rounded-full text-white text-sm border border-white/10 flex items-center gap-2 shadow-lg">
+        <div id="connection-dot" class="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></div>
+        <span id="status-text" class="font-medium tracking-wide">Initializing...</span>
     </div>
-</footer>
+</div>
+
+<!-- 4. Controls -->
+<div class="absolute bottom-8 left-1/2 transform -translate-x-1/2 z-40 flex gap-4 items-center">
+
+    <!-- Mic -->
+    <button id="btn-mic" class="w-14 h-14 rounded-full bg-gray-800/90 backdrop-blur-md text-white text-xl shadow-xl border border-white/10 flex items-center justify-center hover:bg-gray-700 transition active:scale-95">
+        <i class="fas fa-microphone"></i>
+    </button>
+
+    <!-- Camera -->
+    <button id="btn-cam" class="w-14 h-14 rounded-full bg-gray-800/90 backdrop-blur-md text-white text-xl shadow-xl border border-white/10 flex items-center justify-center hover:bg-gray-700 transition active:scale-95">
+        <i class="fas fa-video"></i>
+    </button>
+
+    <!-- Call Action -->
+    <button id="btn-call" class="px-8 h-14 rounded-full bg-green-600 text-white font-bold text-lg shadow-xl border border-white/10 flex items-center gap-3 hover:bg-green-500 transition active:scale-95">
+        <i class="fas fa-phone"></i> <span>Join</span>
+    </button>
+</div>
 
 <!-- Error Modal -->
-<div id="error-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center z-50 hidden">
-    <div class="bg-gray-800 p-8 rounded-lg shadow-2xl max-w-md w-full border border-red-500 text-center">
-        <div class="w-16 h-16 bg-red-900/50 rounded-full flex items-center justify-center mx-auto mb-4">
+<div id="error-modal" class="fixed inset-0 bg-black/90 z-50 flex items-center justify-center hidden backdrop-blur-sm">
+    <div class="bg-gray-900 p-8 rounded-2xl max-w-xs text-center border border-red-500/50 shadow-2xl">
+        <div class="w-16 h-16 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
             <i class="fas fa-exclamation-triangle text-red-500 text-3xl"></i>
         </div>
-        <h2 class="text-2xl font-bold mb-2 text-white">Access Denied</h2>
-        <p class="text-gray-300 mb-6">
-            We couldn't access your camera or microphone. Please enable permissions in your browser settings.
-        </p>
-        <button onclick="location.reload()" class="bg-red-600 hover:bg-red-500 text-white px-6 py-2 rounded-full font-semibold transition">
-            Try Again
-        </button>
+        <h3 class="text-white font-bold text-xl mb-2">Access Denied</h3>
+        <p class="text-gray-400 text-sm mb-6">We need access to your camera and microphone to start the call.</p>
+        <button onclick="location.reload()" class="w-full bg-red-600 hover:bg-red-500 text-white font-semibold py-3 rounded-xl transition">Retry</button>
     </div>
 </div>
 
 <script>
-    // Global State
-    let activeRoom = null;
-    let localTracks = [];
-    let isMicMuted = false;
-    let isCameraOff = false;
-
-    // Extract Params from URL
+    // --- Configuration ---
     const urlParams = new URLSearchParams(window.location.search);
-    // Prioritize window.token (injection) but fallback to URL param
-    const configToken = window.token || urlParams.get('token');
-    const configRoomName = window.roomId || urlParams.get('room') || 'default-room';
+    const TOKEN = window.token || urlParams.get('token');
+    const ROOM_NAME = window.roomId || urlParams.get('room') || 'room-1';
 
-    // UI References
-    const localMediaContainer = document.getElementById('local-media');
-    const remoteMediaContainer = document.getElementById('remote-media-div');
-    const btnJoinLeave = document.getElementById('btn-join-leave');
-    const btnToggleMic = document.getElementById('btn-toggle-mic');
-    const btnToggleCam = document.getElementById('btn-toggle-camera');
+    // --- State ---
+    let activeRoom = null;
+    let localAudioTrack = null;
+    let localVideoTrack = null;
+    let isMicMuted = false;
+    let isCamOff = false;
+    let isJoined = false;
+
+    // --- UI References ---
+    const localPip = document.getElementById('local-pip');
+    const localMediaContainer = document.getElementById('local-media-container');
+    const mainStage = document.getElementById('main-stage');
+    const localCamOffPlaceholder = document.getElementById('local-cam-off');
+
+    const btnMic = document.getElementById('btn-mic');
+    const btnCam = document.getElementById('btn-cam');
+    const btnCall = document.getElementById('btn-call');
     const statusText = document.getElementById('status-text');
-    const roomNameDisplay = document.getElementById('room-name-display');
-    const errorModal = document.getElementById('error-modal');
-    const localPlaceholder = document.getElementById('local-placeholder');
-    const micIcon = document.getElementById('mic-status-icon');
-    const camIcon = document.getElementById('cam-status-icon');
+    const statusDot = document.getElementById('connection-dot');
 
-    // Display Room Name
-    roomNameDisplay.innerText = configRoomName;
+    // --- 1. Initialization ---
 
-    // 1. Initialization
-    async function initLocalTracks() {
+    async function startLocalVideo() {
         try {
-            // Video profile: VGA@24fps (balanced quality)
-            localTracks = await Twilio.Video.createLocalTracks({
-                audio: true,
-                video: { width: 640, height: 480, frameRate: 24 }
-            });
+            localAudioTrack = await Twilio.Video.createLocalAudioTrack();
+            await createAndAttachVideo();
 
-            localTracks.forEach(track => {
-                localMediaContainer.appendChild(track.attach());
-            });
-
-            if (localPlaceholder) localPlaceholder.style.display = 'none';
-
-            if (!configToken) {
-                statusText.innerText = "Missing Token";
-                statusText.className = "text-red-500 font-bold";
-                btnJoinLeave.disabled = true;
-                alert("No Access Token provided in URL or Window object.");
-            } else {
-                statusText.innerText = "Ready to Join";
-                statusText.className = "text-green-400 font-semibold";
-                btnJoinLeave.disabled = false;
-            }
-
-        } catch (error) {
-            console.error('Error accessing media:', error);
-            statusText.innerText = "Permission Error";
-            statusText.className = "text-red-500 font-bold";
-            errorModal.classList.remove('hidden');
+            updateStatus("Ready to Join", "bg-green-400");
+            statusDot.classList.remove('animate-pulse');
+        } catch (e) {
+            console.error(e);
+            document.getElementById('error-modal').classList.remove('hidden');
         }
     }
-    window.addEventListener('load', initLocalTracks);
 
-    // 2. Connection Logic
-    btnJoinLeave.addEventListener('click', () => {
-        if (activeRoom) leaveRoom();
-        else joinRoom();
+    // Helper to Create/Attach Video
+    async function createAndAttachVideo() {
+        if (isCamOff) return;
+
+        try {
+            // FIX: Requesting HD (720p) uses the full sensor width (16:9).
+            // Requesting 640x480 (4:3) forces the camera to crop the sides.
+            localVideoTrack = await Twilio.Video.createLocalVideoTrack({
+                width: 1280,
+                height: 720,
+                frameRate: 24
+            });
+
+            const vidEl = localVideoTrack.attach();
+            localMediaContainer.appendChild(vidEl);
+            localCamOffPlaceholder.classList.add('hidden');
+
+            if (activeRoom) {
+                activeRoom.localParticipant.publishTrack(localVideoTrack);
+            }
+        } catch (e) {
+            console.error("Failed to acquire camera", e);
+            // Fallback to standard definition if HD fails
+            try {
+                localVideoTrack = await Twilio.Video.createLocalVideoTrack();
+                const vidEl = localVideoTrack.attach();
+                localMediaContainer.appendChild(vidEl);
+                localCamOffPlaceholder.classList.add('hidden');
+            } catch (err) {
+                alert("Camera error: " + err.message);
+            }
+        }
+    }
+
+    function stopAndDetachVideo() {
+        if (localVideoTrack) {
+            if (activeRoom) {
+                activeRoom.localParticipant.unpublishTrack(localVideoTrack);
+            }
+            localVideoTrack.detach().forEach(el => el.remove());
+            localVideoTrack.stop(); // Kills LED
+            localVideoTrack = null;
+        }
+        localCamOffPlaceholder.classList.remove('hidden');
+    }
+
+    window.onload = startLocalVideo;
+
+    // --- 2. Room Logic ---
+
+    btnCall.addEventListener('click', async () => {
+        if (isJoined) {
+            disconnectRoom();
+        } else {
+            if (!TOKEN) return alert("No Token Provided");
+            connectToRoom();
+        }
     });
 
-    async function joinRoom() {
-        if (!configToken) return;
-
-        statusText.innerText = "Connecting...";
-        btnJoinLeave.disabled = true;
+    async function connectToRoom() {
+        updateStatus("Connecting...", "bg-yellow-500");
+        statusDot.classList.add('animate-pulse');
+        btnCall.disabled = true;
 
         try {
-            const connectOptions = {
-                name: configRoomName,
-                tracks: localTracks,
+            const tracks = [localAudioTrack];
+            if (localVideoTrack) tracks.push(localVideoTrack);
+
+            const room = await Twilio.Video.connect(TOKEN, {
+                name: ROOM_NAME,
+                tracks: tracks,
                 bandwidthProfile: {
-                    video: {
-                        mode: 'grid',
-                        maxSubscriptionBitrate: 2500000,
-                        renderDimensions: {
-                            high: { height: 720, width: 1280 },
-                            standard: { height: 480, width: 640 },
-                            low: { height: 176, width: 144 }
-                        }
-                    }
+                    video: { mode: 'grid', maxSubscriptionBitrate: 2500000 }
                 },
-                preferredVideoCodecs: [{ codec: 'VP8', simulcast: true }],
-                maxAudioBitrate: 16000,
-                networkQuality: { local: 1, remote: 1 }
-            };
+                preferredVideoCodecs: [{ codec: 'VP8', simulcast: true }]
+            });
 
-            const room = await Twilio.Video.connect(configToken, connectOptions);
             activeRoom = room;
+            isJoined = true;
 
-            statusText.innerText = "Connected";
-            statusText.className = "text-blue-400 font-bold";
-            updateJoinButtonState(true);
+            updateStatus("Connected", "bg-blue-500");
+            statusDot.classList.remove('animate-pulse');
+            updateCallButton(true);
+            btnCall.disabled = false;
 
-            room.participants.forEach(participantConnected);
-            room.on('participantConnected', participantConnected);
-            room.on('participantDisconnected', participantDisconnected);
-            room.on('disconnected', cleanupRoom);
+            room.participants.forEach(handleRemoteJoin);
+            room.on('participantConnected', handleRemoteJoin);
+            room.on('participantDisconnected', handleRemoteLeave);
+            room.on('disconnected', resetUI);
 
-        } catch (error) {
-            console.error('Connection Error:', error);
-            statusText.innerText = "Failed";
-            statusText.className = "text-red-500 font-bold";
-            btnJoinLeave.disabled = false;
+        } catch (e) {
+            console.error(e);
+            updateStatus("Connection Failed", "bg-red-500");
+            statusDot.classList.remove('animate-pulse');
+            btnCall.disabled = false;
+            alert(e.message);
         }
     }
 
-    function leaveRoom() {
-        if (activeRoom) {
-            activeRoom.disconnect();
-            cleanupRoom();
-        }
+    function disconnectRoom() {
+        if (activeRoom) activeRoom.disconnect();
     }
 
-    function cleanupRoom() {
+    function resetUI() {
         activeRoom = null;
-        updateJoinButtonState(false);
-        statusText.innerText = "Ready to Join";
-        statusText.className = "text-green-400 font-semibold";
-        remoteMediaContainer.innerHTML = '';
+        isJoined = false;
+        updateCallButton(false);
+        updateStatus("Ready", "bg-green-400");
+
+        mainStage.innerHTML = '';
+        mainStage.classList.add('hidden');
+
+        localPip.classList.add('is-full-screen');
     }
 
-    function updateJoinButtonState(joined) {
-        btnJoinLeave.disabled = false;
-        if (joined) {
-            btnJoinLeave.classList.remove('bg-green-600', 'hover:bg-green-500');
-            btnJoinLeave.classList.add('bg-red-600', 'hover:bg-red-500');
-            btnJoinLeave.innerHTML = `<i class="fas fa-sign-out-alt"></i> <span>Leave Room</span>`;
-        } else {
-            btnJoinLeave.classList.remove('bg-red-600', 'hover:bg-red-500');
-            btnJoinLeave.classList.add('bg-green-600', 'hover:bg-green-500');
-            btnJoinLeave.innerHTML = `<i class="fas fa-sign-in-alt"></i> <span>Join Room</span>`;
-        }
-    }
+    // --- 3. Remote Participant Logic ---
 
-    // 3. Participant Logic
-    function participantConnected(participant) {
+    function handleRemoteJoin(participant) {
+        console.log("Remote Joined:", participant.identity);
+
+        localPip.classList.remove('is-full-screen');
+        mainStage.classList.remove('hidden');
+
         const div = document.createElement('div');
         div.id = participant.sid;
-        div.className = "remote-video relative bg-gray-800 rounded-xl overflow-hidden shadow-lg border border-gray-700 aspect-video flex items-center justify-center";
+        div.className = "w-full h-full flex items-center justify-center";
+        mainStage.appendChild(div);
 
-        const label = document.createElement('div');
-        label.innerText = participant.identity;
-        label.className = "absolute top-2 left-2 z-10 bg-black/50 px-2 py-1 rounded text-xs text-white";
-        div.appendChild(label);
-
-        remoteMediaContainer.appendChild(div);
-
-        participant.tracks.forEach(pub => { if(pub.isSubscribed) div.appendChild(pub.track.attach()); });
+        participant.tracks.forEach(pub => {
+            if (pub.isSubscribed) div.appendChild(pub.track.attach());
+        });
         participant.on('trackSubscribed', track => div.appendChild(track.attach()));
         participant.on('trackUnsubscribed', track => track.detach().forEach(el => el.remove()));
     }
 
-    function participantDisconnected(participant) {
+    function handleRemoteLeave(participant) {
         const el = document.getElementById(participant.sid);
         if (el) el.remove();
+
+        if (!activeRoom || activeRoom.participants.size === 0) {
+            localPip.classList.add('is-full-screen');
+            mainStage.classList.add('hidden');
+        }
     }
 
-    // 4. Controls
-    btnToggleMic.addEventListener('click', () => {
-        isMicMuted = !isMicMuted;
-        localTracks.forEach(t => t.kind === 'audio' && (isMicMuted ? t.disable() : t.enable()));
-        updateControlUI();
-    });
+    // --- 4. Controls ---
 
-    btnToggleCam.addEventListener('click', () => {
-        isCameraOff = !isCameraOff;
-        localTracks.forEach(t => t.kind === 'video' && (isCameraOff ? t.disable() : t.enable()));
-        updateControlUI();
-    });
+    btnCam.addEventListener('click', async () => {
+        btnCam.disabled = true;
+        isCamOff = !isCamOff;
 
-    function updateControlUI() {
-        // Logic to update button styles (same as before)
-        if (isMicMuted) {
-            btnToggleMic.classList.replace('bg-gray-700', 'bg-red-600');
-            btnToggleMic.innerHTML = '<i class="fas fa-microphone-slash"></i>';
-            micIcon.classList.replace('bg-green-500', 'bg-red-500');
+        if (isCamOff) {
+            stopAndDetachVideo();
+            btnCam.classList.replace('bg-gray-800/90', 'bg-red-600');
+            btnCam.innerHTML = '<i class="fas fa-video-slash"></i>';
         } else {
-            btnToggleMic.classList.replace('bg-red-600', 'bg-gray-700');
-            btnToggleMic.innerHTML = '<i class="fas fa-microphone"></i>';
-            micIcon.classList.replace('bg-red-500', 'bg-green-500');
+            await createAndAttachVideo();
+            btnCam.classList.replace('bg-red-600', 'bg-gray-800/90');
+            btnCam.innerHTML = '<i class="fas fa-video"></i>';
         }
-        if (isCameraOff) {
-            btnToggleCam.classList.replace('bg-gray-700', 'bg-red-600');
-            btnToggleCam.innerHTML = '<i class="fas fa-video-slash"></i>';
-            camIcon.classList.replace('bg-green-500', 'bg-red-500');
+        btnCam.disabled = false;
+    });
+
+    btnMic.addEventListener('click', () => {
+        isMicMuted = !isMicMuted;
+        if (localAudioTrack) {
+            isMicMuted ? localAudioTrack.disable() : localAudioTrack.enable();
+        }
+
+        if (isMicMuted) {
+            btnMic.classList.replace('bg-gray-800/90', 'bg-red-600');
+            btnMic.innerHTML = '<i class="fas fa-microphone-slash"></i>';
         } else {
-            btnToggleCam.classList.replace('bg-red-600', 'bg-gray-700');
-            btnToggleCam.innerHTML = '<i class="fas fa-video"></i>';
-            camIcon.classList.replace('bg-red-500', 'bg-green-500');
+            btnMic.classList.replace('bg-red-600', 'bg-gray-800/90');
+            btnMic.innerHTML = '<i class="fas fa-microphone"></i>';
+        }
+    });
+
+    function updateStatus(text, colorClass) {
+        statusText.innerText = text;
+        statusDot.className = `w-2 h-2 rounded-full ${colorClass}`;
+    }
+
+    function updateCallButton(joined) {
+        if (joined) {
+            btnCall.classList.replace('bg-green-600', 'bg-red-600');
+            btnCall.classList.replace('hover:bg-green-500', 'hover:bg-red-500');
+            btnCall.innerHTML = '<i class="fas fa-phone-slash"></i> <span>End</span>';
+        } else {
+            btnCall.classList.replace('bg-red-600', 'bg-green-600');
+            btnCall.classList.replace('hover:bg-red-500', 'hover:bg-green-500');
+            btnCall.innerHTML = '<i class="fas fa-phone"></i> <span>Join</span>';
         }
     }
 </script>
